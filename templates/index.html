@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chat Distribuído (Flask + Redis + SSE)</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #f4f6f8; color: #1f2937; }
+    header { background: #1e293b; color: #fff; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; }
+    .badge { background: #334155; padding: 4px 10px; border-radius: 999px; font-size: 0.85rem; }
+    .container { display: grid; grid-template-columns: 260px 1fr 220px; gap: 16px; padding: 16px; height: calc(100vh - 56px); }
+    .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; overflow: hidden; }
+    h3 { margin: 0 0 10px 0; font-size: 1rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
+    input, button { padding: 8px 10px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.9rem; }
+    button { background: #2563eb; color: #fff; border: none; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    button.danger { background: #dc2626; font-size: 0.75rem; padding: 3px 8px; }
+    .row { display: flex; gap: 6px; margin-bottom: 10px; }
+    .row input { flex: 1; min-width: 0; }
+    #rooms-list, #presence-list { list-style: none; padding: 0; margin: 0; overflow-y: auto; flex: 1; }
+    #rooms-list li { padding: 8px; border-radius: 6px; cursor: pointer; margin-bottom: 4px; border: 1px solid #e2e8f0; }
+    #rooms-list li.active { background: #dbeafe; border-color: #2563eb; font-weight: 600; }
+    #messages { flex: 1; overflow-y: auto; padding: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 10px; }
+    .msg { padding: 8px 10px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; }
+    .msg-header { display: flex; justify-content: space-between; font-size: 0.8rem; color: #64748b; margin-bottom: 4px; }
+    .msg.deleted .msg-text { font-style: italic; color: #94a3b8; }
+    #presence-list li { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; gap: 6px; }
+    .dot { width: 8px; height: 8px; background: #22c55e; border-radius: 50%; display: inline-block; }
+    .status { font-size: 0.8rem; color: #64748b; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Chat em Tempo Real Distribuído</strong>
+    <span class="badge">Réplica: {{ pod_name }}</span>
+  </header>
+
+  <div class="container">
+    <!-- Lateral Esquerda: Usuário e Salas -->
+    <div class="panel">
+      <h3>Usuário</h3>
+      <div class="row">
+        <input id="username" type="text" placeholder="Seu nome (ex: alice)" />
+      </div>
+
+      <h3>Salas</h3>
+      <div class="row">
+        <input id="new-room-name" type="text" placeholder="Nova sala" />
+        <button id="create-room-btn">Criar</button>
+      </div>
+      <ul id="rooms-list"></ul>
+    </div>
+
+    <!-- Centro: Mensagens -->
+    <div class="panel">
+      <h3 id="room-title">Selecione uma sala</h3>
+      <div id="sse-status" class="status">Desconectado</div>
+      <div id="messages"></div>
+      <form id="msg-form" class="row">
+        <input id="msg-input" type="text" placeholder="Digite sua mensagem..." autocomplete="off" disabled />
+        <button id="send-btn" type="submit" disabled>Enviar</button>
+      </form>
+    </div>
+
+    <!-- Lateral Direita: Presença -->
+    <div class="panel">
+      <h3>Online na Sala</h3>
+      <ul id="presence-list"></ul>
+    </div>
+  </div>
+
+  <script>
+    let currentRoom = null;
+    let eventSource = null;
+    let heartbeatTimer = null;
+    const messagesBySeq = new Map();
+    const seenEventIds = new Set();
+
+    const usernameEl = document.getElementById("username");
+    const newRoomNameEl = document.getElementById("new-room-name");
+    const roomsListEl = document.getElementById("rooms-list");
+    const roomTitleEl = document.getElementById("room-title");
+    const sseStatusEl = document.getElementById("sse-status");
+    const messagesEl = document.getElementById("messages");
+    const msgInputEl = document.getElementById("msg-input");
+    const sendBtnEl = document.getElementById("send-btn");
+    const presenceListEl = document.getElementById("presence-list");
+
+    usernameEl.value = "user-" + Math.floor(100 + Math.random() * 900);
+
+    function getUser() {
+      return usernameEl.value.trim();
+    }
+
+    function generateUUID() {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      return "idem-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+    }
+
+    async function loadRooms() {
+      const res = await fetch("/rooms");
+      const data = await res.json();
+      roomsListEl.innerHTML = "";
+      data.rooms.forEach((room) => {
+        const li = document.createElement("li");
+        li.textContent = `${room.name} (${room.id})`;
+        if (currentRoom && currentRoom.id === room.id) li.classList.add("active");
+        li.onclick = () => joinRoom(room);
+        roomsListEl.appendChild(li);
+      });
+    }
+
+    document.getElementById("create-room-btn").onclick = async () => {
+      const name = newRoomNameEl.value.trim();
+      if (!name) return;
+      const res = await fetch("/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (res.ok) {
+        const room = await res.json();
+        newRoomNameEl.value = "";
+        await loadRooms();
+        joinRoom(room);
+      }
+    };
+
+    function renderMessages() {
+      const sorted = Array.from(messagesBySeq.values()).sort((a, b) => a.seq - b.seq);
+      messagesEl.innerHTML = "";
+      const me = getUser();
+      sorted.forEach((msg) => {
+        const div = document.createElement("div");
+        div.className = "msg" + (msg.deleted ? " deleted" : "");
+
+        const header = document.createElement("div");
+        header.className = "msg-header";
+        header.innerHTML = `<span>#${msg.seq} <strong>${escapeHtml(msg.user)}</strong></span>`;
+
+        if (!msg.deleted && msg.user === me) {
+          const delBtn = document.createElement("button");
+          delBtn.className = "danger";
+          delBtn.textContent = "Excluir";
+          delBtn.onclick = () => deleteMessage(msg.id);
+          header.appendChild(delBtn);
+        }
+
+        const body = document.createElement("div");
+        body.className = "msg-text";
+        body.textContent = msg.deleted ? "[mensagem apagada]" : msg.text;
+
+        div.appendChild(header);
+        div.appendChild(body);
+        messagesEl.appendChild(div);
+      });
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function renderPresence(users) {
+      presenceListEl.innerHTML = "";
+      users.forEach((u) => {
+        const li = document.createElement("li");
+        li.innerHTML = `<span class="dot"></span>${escapeHtml(u)}`;
+        presenceListEl.appendChild(li);
+      });
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    async function sendHeartbeat() {
+      if (!currentRoom || !getUser()) return;
+      const res = await fetch(`/rooms/${currentRoom.id}/heartbeat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: getUser() }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        renderPresence(data.online_users);
+      }
+    }
+
+    async function joinRoom(room) {
+      if (!getUser()) {
+        alert("Informe seu nome antes de entrar na sala.");
+        return;
+      }
+
+      if (eventSource) eventSource.close();
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+
+      currentRoom = room;
+      messagesBySeq.clear();
+      seenEventIds.clear();
+      roomTitleEl.textContent = `Sala: ${room.name} (${room.id})`;
+      msgInputEl.disabled = false;
+      sendBtnEl.disabled = false;
+      loadRooms();
+
+      // 1. Carrega histórico atual
+      const histRes = await fetch(`/rooms/${room.id}/messages?after_seq=0`);
+      const histData = await histRes.json();
+      histData.messages.forEach((m) => {
+        messagesBySeq.set(m.seq, m);
+        if (m.event_id) seenEventIds.add(String(m.event_id));
+      });
+      renderMessages();
+
+      // 2. Inicia presença (heartbeat imediato + a cada 10s)
+      await sendHeartbeat();
+      heartbeatTimer = setInterval(sendHeartbeat, 10000);
+
+      // 3. Abre SSE a partir do último event_id conhecido
+      const sseUrl = `/rooms/${room.id}/events?after_seq=${histData.last_event_id}`;
+      eventSource = new EventSource(sseUrl);
+      sseStatusEl.textContent = "Conectado (SSE em tempo real)";
+
+      eventSource.addEventListener("message", (e) => {
+        if (e.lastEventId && seenEventIds.has(e.lastEventId)) return;
+        if (e.lastEventId) seenEventIds.add(e.lastEventId);
+        const msg = JSON.parse(e.data);
+        messagesBySeq.set(msg.seq, msg);
+        renderMessages();
+      });
+
+      eventSource.addEventListener("delete", (e) => {
+        if (e.lastEventId && seenEventIds.has(e.lastEventId)) return;
+        if (e.lastEventId) seenEventIds.add(e.lastEventId);
+        const del = JSON.parse(e.data);
+        const existing = messagesBySeq.get(del.seq);
+        if (existing) {
+          existing.deleted = true;
+          existing.text = "";
+          renderMessages();
+        }
+      });
+
+      eventSource.addEventListener("presence", (e) => {
+        const p = JSON.parse(e.data);
+        if (Array.isArray(p.online_users)) renderPresence(p.online_users);
+      });
+
+      eventSource.onerror = () => {
+        sseStatusEl.textContent = "Reconectando SSE...";
+      };
+      eventSource.onopen = () => {
+        sseStatusEl.textContent = "Conectado (SSE em tempo real)";
+      };
+    }
+
+    document.getElementById("msg-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const text = msgInputEl.value.trim();
+      const user = getUser();
+      if (!currentRoom || !text || !user) return;
+
+      const idemKey = generateUUID();
+      msgInputEl.value = "";
+      await fetch(`/rooms/${currentRoom.id}/messages`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idemKey,
+        },
+        body: JSON.stringify({ user, text }),
+      });
+    };
+
+    async function deleteMessage(msgId) {
+      if (!currentRoom) return;
+      const res = await fetch(`/rooms/${currentRoom.id}/messages/${msgId}`, {
+        method: "DELETE",
+        headers: { "X-User": getUser() },
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.error || "Não foi possível excluir.");
+      }
+    }
+
+    loadRooms();
+    setInterval(loadRooms, 15000);
+  </script>
+</body>
+</html>

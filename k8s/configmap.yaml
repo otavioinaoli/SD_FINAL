@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chat-config
+data:
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  HISTORY_LIMIT: "100"
+  HEARTBEAT_TIMEOUT: "30"
+  PRESENCE_SWEEP_INTERVAL: "5"
+  IDEMPOTENCY_TTL: "86400"

@@ -1,0 +1,38 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  chat-1:
+    build: .
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      HISTORY_LIMIT: "100"
+      HEARTBEAT_TIMEOUT: "30"
+      POD_NAME: "flask-replica-1"
+    ports:
+      - "5001:5000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  chat-2:
+    build: .
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      HISTORY_LIMIT: "100"
+      HEARTBEAT_TIMEOUT: "30"
+      POD_NAME: "flask-replica-2"
+    ports:
+      - "5002:5000"
+    depends_on:
+      redis:
+        condition: service_healthy
