@@ -38,7 +38,7 @@ Pod flask-1    Pod flask-2   (Deployment + HPA por CPU)
 | :--- | :--- | :--- |
 | **Deployment `chat`** | $\ge 2$ Pods | Aplicação Flask (API REST, streams SSE e worker de presença) |
 | **Service `chat`** | 1 | Ponto de entrada externo (`NodePort :30080`) para os clientes |
-| **HPA** | 1 | Escalabilidade horizontal automática das réplicas Flask baseada em CPU |
+| **HPA** | 1 | Escalabilidade horizontal automática das réplicas Flask baseada em CPU para até 6 pods|
 | **Deployment `redis`** | 1 Pod | Armazenamento de estado compartilhado e barramento Pub/Sub |
 | **Service `redis`** | 1 | DNS interno (`:6379`) pelo qual todas as réplicas Flask acessam o Redis |
 | **ConfigMap** | 1 | Configurações de ambiente (endereço do Redis, limite de histórico, etc.) |
