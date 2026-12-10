@@ -121,7 +121,7 @@ docker compose up --build
 3. Verifique os Pods e acesse a interface web via `NodePort`:
    ```bash
    kubectl get pods,svc,hpa
-   # Acesse no navegador: http://localhost:30080
+   # Acesse no navegador: http://localhost:80080
    ```
 
 ## Testes e Demonstração
@@ -134,11 +134,25 @@ Com o Redis em execução, execute a suíte de testes (API, idempotência e carg
 pytest -v
 ```
 
+Espera-se que todos os **8 testes sejam aprovados (8/8)**.
+
 ### Script de Demonstração (`demo.sh`)
 
-O script automatiza o fluxo completo via linha de comando: cria uma sala, abre duas conexões SSE simultâneas, envia mensagens, valida o recebimento cruzado, testa a exclusão de mensagens e aguarda a expiração de presença (`offline`):
+O script automatiza o fluxo completo via linha de comando: cria uma sala, abre duas conexões SSE simultâneas, envia mensagens, valida o recebimento cruzado, testa a exclusão de mensagens e aguarda a expiração de presença (`offline`).
+
+Para executar:
 
 ```bash
 chmod +x demo.sh
 ./demo.sh
 ```
+
+Atualmente, o script utiliza o `BASE_URL` padrão para testar a aplicação executada pela composição de containers Docker (`docker-compose`). Entretanto, é possível alterar essa variável para apontar para outro endereço, permitindo executar a mesma demonstração contra a aplicação implantada no Kubernetes.
+
+Por exemplo:
+
+```bash
+BASE_URL=http://<ENDERECO_DO_SERVICO> ./demo.sh
+```
+
+Assim, o mesmo fluxo de demonstração pode ser utilizado tanto para validar a composição Docker quanto para testar a implantação no Kubernetes.
