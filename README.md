@@ -112,12 +112,12 @@ docker compose up --build
 
 ### 2. No Kubernetes (Kind)
 
-1. Crie o cluster e carregue a imagem construída localmente:
+1. Crie o cluster e construa a imagem da aplicação:
 
    ```bash
    kind create cluster --name chat-sd
-   docker build -t chat-app:latest .
-   kind load docker-image chat-app:latest --name chat-sd
+   docker build -t chat-distribuido:1.0 .
+   kind load docker-image chat-distribuido:1.0 --name chat-sd
    ```
 
 2. Aplique os manifestos da pasta `k8s/`:
@@ -126,13 +126,17 @@ docker compose up --build
    kubectl apply -f k8s/
    ```
 
-3. Verifique o estado dos Pods e dos serviços:
+3. Verifique o estado dos Pods:
 
    ```bash
-   kubectl get pods,svc,hpa
+   kubectl get pods -w
    ```
 
-   Aguarde até que os Pods da aplicação e do Redis estejam prontos.
+   Aguarde até que os Pods da aplicação e do Redis estejam com status `Running` e prontos. Para consultar os Services e o HPA, utilize:
+
+   ```bash
+   kubectl get svc,hpa
+   ```
 
 4. Acesse a interface web utilizando o encaminhamento de porta:
 
@@ -144,7 +148,6 @@ docker compose up --build
 
    `http://localhost:8080`
 
-   Para encerrar o encaminhamento, pressione `Ctrl + C`.
 ## Testes e Demonstração
 
 ### Testes Automatizados
