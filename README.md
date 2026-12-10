@@ -106,24 +106,41 @@ docker compose up --build
 
 *(Caso execute via Python diretamente em dois terminais distintos apontando para o mesmo Redis: `PORT=5001 python main.py` e `PORT=5002 python main.py`.)*
 
-### 2. No Kubernetes (kind)
+### 2. No Kubernetes (Kind)
 
 1. Crie o cluster e carregue a imagem construída localmente:
+
    ```bash
    kind create cluster --name chat-sd
    docker build -t chat-app:latest .
    kind load docker-image chat-app:latest --name chat-sd
    ```
+
 2. Aplique os manifestos da pasta `k8s/`:
+
    ```bash
    kubectl apply -f k8s/
    ```
-3. Verifique os Pods e acesse a interface web via `NodePort`:
+
+3. Verifique o estado dos Pods e dos serviços:
+
    ```bash
    kubectl get pods,svc,hpa
-   # Acesse no navegador: http://localhost:80080
    ```
 
+   Aguarde até que os Pods da aplicação e do Redis estejam prontos.
+
+4. Acesse a interface web utilizando o encaminhamento de porta:
+
+   ```bash
+   kubectl port-forward service/chat 8080:80
+   ```
+
+   Mantenha o comando em execução e acesse no navegador:
+
+   `http://localhost:8080`
+
+   Para encerrar o encaminhamento, pressione `Ctrl + C`.
 ## Testes e Demonstração
 
 ### Testes Automatizados
