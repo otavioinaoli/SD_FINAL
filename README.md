@@ -53,7 +53,7 @@ Pod flask-1    Pod flask-2   (Deployment + HPA por CPU)
 * **Exclusão Lógica (Tombstone):** Ao excluir uma mensagem (permitido apenas ao autor informado), o registro permanece no histórico marcado como apagado, preservando a ordem sequencial e propagando a remoção via SSE e replay.
 * **Controle de Presença Sem Lock Distribuído:** Os clientes enviam *heartbeats* a cada 10 segundos. O servidor registra o timestamp em um `ZSET` do Redis. Um worker em segundo plano verifica usuários inativos há mais de 30 segundos e utiliza `ZREM` atômico: apenas a réplica que efetivamente remove o registro emite a notificação de `offline`, evitando eventos duplicados entre Pods.
 * **Idempotência:** O envio de mensagens aceita o cabeçalho `Idempotency-Key` (gerenciado com `SET NX` e TTL). Retentativas com a mesma chave e mesmo corpo retornam a mensagem original sem duplicação; requisições com a mesma chave mas corpo divergente retornam HTTP `422`.
-* **Tolerância a Falhas (Redis):** Nesta arquitetura, o Redis atua como ponto único de falha (SPOF) para simplificar o deploy no cluster local. Em caso de indisponibilidade do Pod do Redis, as operações de escrita/leitura falham temporariamente e os streams SSE aguardam o restabelecimento da conexão gerenciada pelo Deployment do Kubernetes.
+* **Idempotência:** O envio de mensagens aceita o cabeçalho `Idempotency-Key` (gerenciado com `SET NX` e TTL de **24 horas**). Retentativas com a mesma chave e mesmo corpo retornam a mensagem original sem duplicação; requisições com a mesma chave, mas corpo divergente, retornam HTTP `422`.
 
 ## Estrutura do Projeto
 
