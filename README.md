@@ -7,6 +7,10 @@
 
 Aplicação de chat distribuído desenvolvida para a disciplina de Sistemas Distribuídos utilizando **Flask**, **Redis**, **Docker** e **Kubernetes**. O foco da arquitetura é garantir que mensagens, exclusões e eventos de presença enviados a uma réplica da aplicação sejam propagados em tempo real para usuários conectados a qualquer outra réplica escalada horizontalmente.
 
+<p align="center">
+  <img src="docs/imagens/interface-chat.png" width="100%" alt="Interface da Plataforma de Chat em Tempo Real">
+</p>
+
 ## Versões Utilizadas
 
 | Componente | Versão |
