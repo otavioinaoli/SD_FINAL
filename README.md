@@ -1,7 +1,9 @@
 # Plataforma de Chat em Tempo Real Distribuída
 
-831667 Felipe de Oliveira Reno	
-831718 Otavio Inacio de Oliveira	
+**Integrantes:**
+
+- Felipe de Oliveira Reno — RA: 831667
+- Otávio Inácio de Oliveira — RA: 831718
 
 Aplicação de chat distribuído desenvolvida para a disciplina de Sistemas Distribuídos utilizando **Flask**, **Redis**, **Docker** e **Kubernetes**. O foco da arquitetura é garantir que mensagens, exclusões e eventos de presença enviados a uma réplica da aplicação sejam propagados em tempo real para usuários conectados a qualquer outra réplica escalada horizontalmente.
 
