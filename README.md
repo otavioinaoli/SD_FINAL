@@ -7,6 +7,10 @@
 
 Aplicação de chat distribuído desenvolvida para a disciplina de Sistemas Distribuídos utilizando **Flask**, **Redis**, **Docker** e **Kubernetes**. O foco da arquitetura é garantir que mensagens, exclusões e eventos de presença enviados a uma réplica da aplicação sejam propagados em tempo real para usuários conectados a qualquer outra réplica escalada horizontalmente.
 
+<p align="center">
+  <img src="docs/imagens/interface-chat.png" width="100%" alt="Interface da Plataforma de Chat em Tempo Real">
+</p>
+
 ## Versões Utilizadas
 
 | Componente | Versão |
@@ -38,7 +42,7 @@ Pod flask-1    Pod flask-2   (Deployment + HPA por CPU)
 | :--- | :--- | :--- |
 | **Deployment `chat`** | $\ge 2$ Pods | Aplicação Flask (API REST, streams SSE e worker de presença) |
 | **Service `chat`** | 1 | Ponto de entrada externo (`NodePort :30080`) para os clientes |
-| **HPA** | 1 | Escalabilidade horizontal automática das réplicas Flask baseada em CPU |
+| **HPA** | 1 | Escalabilidade horizontal automática das réplicas Flask baseada em CPU para até 6 pods|
 | **Deployment `redis`** | 1 Pod | Armazenamento de estado compartilhado e barramento Pub/Sub |
 | **Service `redis`** | 1 | DNS interno (`:6379`) pelo qual todas as réplicas Flask acessam o Redis |
 | **ConfigMap** | 1 | Configurações de ambiente (endereço do Redis, limite de histórico, etc.) |
@@ -53,7 +57,7 @@ Pod flask-1    Pod flask-2   (Deployment + HPA por CPU)
 * **Exclusão Lógica (Tombstone):** Ao excluir uma mensagem (permitido apenas ao autor informado), o registro permanece no histórico marcado como apagado, preservando a ordem sequencial e propagando a remoção via SSE e replay.
 * **Controle de Presença Sem Lock Distribuído:** Os clientes enviam *heartbeats* a cada 10 segundos. O servidor registra o timestamp em um `ZSET` do Redis. Um worker em segundo plano verifica usuários inativos há mais de 30 segundos e utiliza `ZREM` atômico: apenas a réplica que efetivamente remove o registro emite a notificação de `offline`, evitando eventos duplicados entre Pods.
 * **Idempotência:** O envio de mensagens aceita o cabeçalho `Idempotency-Key` (gerenciado com `SET NX` e TTL). Retentativas com a mesma chave e mesmo corpo retornam a mensagem original sem duplicação; requisições com a mesma chave mas corpo divergente retornam HTTP `422`.
-* **Tolerância a Falhas (Redis):** Nesta arquitetura, o Redis atua como ponto único de falha (SPOF) para simplificar o deploy no cluster local. Em caso de indisponibilidade do Pod do Redis, as operações de escrita/leitura falham temporariamente e os streams SSE aguardam o restabelecimento da conexão gerenciada pelo Deployment do Kubernetes.
+* **Idempotência:** O envio de mensagens aceita o cabeçalho `Idempotency-Key` (gerenciado com `SET NX` e TTL de **24 horas**). Retentativas com a mesma chave e mesmo corpo retornam a mensagem original sem duplicação; requisições com a mesma chave, mas corpo divergente, retornam HTTP `422`.
 
 ## Estrutura do Projeto
 
@@ -106,24 +110,41 @@ docker compose up --build
 
 *(Caso execute via Python diretamente em dois terminais distintos apontando para o mesmo Redis: `PORT=5001 python main.py` e `PORT=5002 python main.py`.)*
 
-### 2. No Kubernetes (kind)
+### 2. No Kubernetes (Kind)
 
 1. Crie o cluster e carregue a imagem construída localmente:
+
    ```bash
    kind create cluster --name chat-sd
    docker build -t chat-app:latest .
    kind load docker-image chat-app:latest --name chat-sd
    ```
+
 2. Aplique os manifestos da pasta `k8s/`:
+
    ```bash
    kubectl apply -f k8s/
    ```
-3. Verifique os Pods e acesse a interface web via `NodePort`:
+
+3. Verifique o estado dos Pods e dos serviços:
+
    ```bash
    kubectl get pods,svc,hpa
-   # Acesse no navegador: http://localhost:30080
    ```
 
+   Aguarde até que os Pods da aplicação e do Redis estejam prontos.
+
+4. Acesse a interface web utilizando o encaminhamento de porta:
+
+   ```bash
+   kubectl port-forward service/chat 8080:80
+   ```
+
+   Mantenha o comando em execução e acesse no navegador:
+
+   `http://localhost:8080`
+
+   Para encerrar o encaminhamento, pressione `Ctrl + C`.
 ## Testes e Demonstração
 
 ### Testes Automatizados
@@ -134,11 +155,25 @@ Com o Redis em execução, execute a suíte de testes (API, idempotência e carg
 pytest -v
 ```
 
+Espera-se que todos os **8 testes sejam aprovados (8/8)**.
+
 ### Script de Demonstração (`demo.sh`)
 
-O script automatiza o fluxo completo via linha de comando: cria uma sala, abre duas conexões SSE simultâneas, envia mensagens, valida o recebimento cruzado, testa a exclusão de mensagens e aguarda a expiração de presença (`offline`):
+O script automatiza o fluxo completo via linha de comando: cria uma sala, abre duas conexões SSE simultâneas, envia mensagens, valida o recebimento cruzado, testa a exclusão de mensagens e aguarda a expiração de presença (`offline`).
+
+Para executar:
 
 ```bash
 chmod +x demo.sh
 ./demo.sh
 ```
+
+Atualmente, o script utiliza o `BASE_URL` padrão para testar a aplicação executada pela composição de containers Docker (`docker-compose`). Entretanto, é possível alterar essa variável para apontar para outro endereço, permitindo executar a mesma demonstração contra a aplicação implantada no Kubernetes.
+
+Por exemplo:
+
+```bash
+BASE_URL=http://<ENDERECO_DO_SERVICO> ./demo.sh
+```
+
+Assim, o mesmo fluxo de demonstração pode ser utilizado tanto para validar a composição Docker quanto para testar a implantação no Kubernetes.
